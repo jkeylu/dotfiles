@@ -8,7 +8,7 @@ TEST_ROOT="$(mktemp -d "${TMPDIR:-/tmp}/jdev-test.XXXXXX")"
 TEST_HOME="${TEST_ROOT}/user home"
 FAKE_BIN="${TEST_ROOT}/bin"
 JDK_ROOT="${TEST_ROOT}/jdk installations"
-GRADLE_INSTALL="${TEST_ROOT}/gradle home"
+GRADLE_INSTALL="${TEST_HOME}/gradle home"
 EVENTS="${TEST_ROOT}/events"
 OUTPUT="${TEST_ROOT}/output"
 BASE_PATH="$PATH"
@@ -216,6 +216,46 @@ assert_contains "$EVENTS" '|cli|project|maven-good|-Dlayer=cli' 'CLI scalar and 
 assert_contains "$EVENTS" '--server.port=9090' 'application arguments after -- are preserved'
 stop_jdev
 rm -f "$TEST_HOME/.jdev.conf" "$MAVEN_PROJECT/.jdev.conf"
+
+printf 'APP_TOKEN=home\n' >"$TEST_HOME/.env"
+for env_path in '~/.env' '"~/.env"' '$HOME/.env' '"$HOME/.env"' '${HOME}/.env'; do
+  printf 'env_file=%s\n' "$env_path" >"$MAVEN_PROJECT/.jdev.conf"
+  start_jdev "$MAVEN_PROJECT" --skip-initial-build
+  assert_contains "$EVENTS" '|home|maven-good|' "env_file=$env_path loads the file from HOME"
+  stop_jdev
+done
+
+cp "$MAVEN_PROJECT/pom.xml" "$TEST_HOME/pom.xml"
+make_jdk "$TEST_HOME/custom jdk" 17.0.5
+mkdir -p "$TEST_HOME/maven/bin"
+cp "$FAKE_BIN/mvn" "$TEST_HOME/maven/bin/mvn"
+printf 'custom-jar' >"$TEST_HOME/custom.jar"
+printf 'first' >"$TEST_HOME/watched file"
+cat >"$TEST_HOME/.jdev.conf" <<'EOF'
+maven_home='${HOME}/maven'
+gradle_home="$HOME/gradle home"
+EOF
+cat >"$MAVEN_PROJECT/.jdev.conf" <<'EOF'
+project_dir=~
+java_home="$HOME/custom jdk"
+jar_file=~/custom.jar
+env_file=$HOME/.env
+watch="~/watched file"
+EOF
+start_jdev "$MAVEN_PROJECT"
+assert_file "$TEST_HOME/target/app.jar" 'project_dir can point to HOME itself'
+assert_contains "$OUTPUT" "$TEST_HOME/maven/bin/mvn" 'global maven_home resolves under HOME'
+assert_contains "$EVENTS" "java-start|17.0.5|$TEST_HOME/custom jdk|" 'java_home resolves under HOME'
+assert_contains "$EVENTS" '|home|custom-jar|' 'env_file and jar_file resolve under HOME'
+printf 'second' >"$TEST_HOME/watched file"
+wait_for_event 'java-start|' 2
+stop_jdev
+rm -f "$MAVEN_PROJECT/.jdev.conf"
+
+start_jdev "$GRADLE_PROJECT" --project-dir "$GRADLE_PROJECT"
+assert_contains "$EVENTS" "$GRADLE_INSTALL/bin/gradle" 'global gradle_home resolves under HOME'
+stop_jdev
+rm -f "$TEST_HOME/.jdev.conf"
 
 cat >"$GRADLE_PROJECT/gradlew" <<'EOF'
 #!/usr/bin/env bash

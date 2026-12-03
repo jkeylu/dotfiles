@@ -796,6 +796,7 @@ generate_config() {
   fi
   if ! cat >"$temp_file" <<'EOF'
 # 所有设置均为可选项；取消注释后生效。相对路径以本配置文件所在目录为准。
+# 所有路径（含 watch）均支持 ~、$HOME 或 ${HOME}，例如 java_home="~/jdks/17"。
 # project_dir=.
 # build_tool=maven
 # java_home=/path/to/jdk
@@ -876,9 +877,21 @@ read_config() {
     value="$(trim "${line#*=}")"
     [[ "$key" =~ ^[a-z_]+$ ]] || die "配置错误：${config_file}:${line_number}，配置名无效。"
     case "$key" in
-      project_dir|java_home|maven_home|gradle_home|jar_file|env_file)
+      project_dir|java_home|maven_home|gradle_home|jar_file|env_file|watch)
+        case "$value" in
+          \"*\"|\'*\') value="${value:1:-1}" ;;
+        esac
+        case "$value" in
+          '~'|'$HOME'|'${HOME}') value="$HOME_DIR" ;;
+          '~/'*|'$HOME/'*|'${HOME}/'*) value="${HOME_DIR%/}/${value#*/}" ;;
+        esac
         [[ -z "$value" ]] || value="$(absolute_from_base "$value" "$base_dir")"
-        values["$key"]="$value"
+        if [[ "$key" == watch ]]; then
+          array_set["$key"]=1
+          [[ -z "$value" ]] || watch_paths+=("$value")
+        else
+          values["$key"]="$value"
+        fi
         ;;
       build_tool|java_version|spring_profile|restart_delay_seconds|poll_interval_seconds|stop_timeout_seconds|restart_mode)
         values["$key"]="$value"
@@ -898,10 +911,6 @@ read_config() {
       app_arg)
         array_set["$key"]=1
         [[ -z "$value" ]] || application_args+=("$value")
-        ;;
-      watch)
-        array_set["$key"]=1
-        [[ -z "$value" ]] || watch_paths+=("$(absolute_from_base "$value" "$base_dir")")
         ;;
       *) die "配置错误：${config_file}:${line_number}，未知配置项：$key" ;;
     esac
